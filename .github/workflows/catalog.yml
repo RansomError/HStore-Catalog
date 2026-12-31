@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - run: python3 -m unittest -v
       - run: python3 publish.py
         env:
           GH_TOKEN: ${{ github.token }}
