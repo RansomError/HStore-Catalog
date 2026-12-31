@@ -4,8 +4,8 @@
   "category": "themes",
   "description": "Тёмная тема HStore с фиолетовым акцентом и округлыми карточками. Скачайте файл, откройте «Загрузки» и нажмите «Применить тему». Вернуть прежнее оформление можно в настройках.",
   "author": "HandyLab",
-  "version": "1.0",
-  "build": 1,
+  "version": "1.1",
+  "build": 2,
   "featured": true,
   "icon": "iris.png",
   "screenshots": [
@@ -17,8 +17,8 @@
       "name": "Iris.theme",
       "platform": "all",
       "requirements": "HStore 1.0 или новее для Android и Windows x64",
-      "sha256": "a88868a723c00a65c6f90e66409e5360668932b972218feb79820a15b03f6117"
+      "sha256": "258a8cc962bd6c48818cefa178ed555ddaddcbae54dee95f1514427d3a10efa7"
     }
   ],
-  "changelog": "Тёмный фон и фиолетовые кнопки."
+  "changelog": "Увеличено скругление карточек с 20 до 26."
 }
