@@ -1,0 +1,17 @@
+{
+  "id":"handylab.notes",
+  "name":"Handy Notes",
+  "description":"Записная книжка с локальным хранением заметок.",
+  "author":"HandyLab",
+  "category":"apps",
+  "version":"1.0.0",
+  "build":1,
+  "featured":true,
+  "icon":"icon.png",
+  "screenshots":["screen.png"],
+  "changelog":"Первая версия.",
+  "files":[
+    {"name":"Notes.apk","platform":"android","requirements":"Android 9 и новее","sha256":"auto"},
+    {"name":"Notes-Setup.exe","platform":"windows","requirements":"Windows 10 x64 и новее","sha256":"auto"}
+  ]
+}
