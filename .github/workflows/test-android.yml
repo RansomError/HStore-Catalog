@@ -1,0 +1,72 @@
+name: Test HStore on Android
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: HStore release tag
+        type: string
+        required: true
+      sha256:
+        description: Expected SHA-256 of HStore.apk
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - name: Fetch and verify the Android release
+        env:
+          TAG: ${{ inputs.tag }}
+          HASH: ${{ inputs.sha256 }}
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^hstore-[0-9.]+$ && "$HASH" =~ ^[a-f0-9]{64}$ ]]
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/HStore.apk" -o HStore.apk
+          echo "$HASH  HStore.apk" | sha256sum --check
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --print-certs HStore.apk
+      - name: Boot Android 15 and check install, launch and reinstall
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sudo chown "$(id -un)" /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager --install "emulator" "$image" > "$RUNNER_TEMP/sdk.log"
+          echo no | avdmanager create avd -n store -k "$image" -d pixel_6 --force
+          emulator -avd store -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-metrics > "$RUNNER_TEMP/avd.log" 2>&1 &
+          trap 'tail -20 "$RUNNER_TEMP/avd.log"; adb emu kill || true' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          package=com.handylab.hstore
+          adb install -r HStore.apk
+          adb shell am start -W -n "$package/.Main"
+          sleep 17
+          adb shell pidof "$package"
+          adb exec-out screencap -p > home.png
+          adb shell uiautomator dump /sdcard/screen.xml || true
+          adb pull /sdcard/screen.xml . || true
+          adb shell am force-stop "$package"
+          adb install -r HStore.apk
+          adb shell am start -W -n "$package/.Main"
+          sleep 12
+          adb shell pidof "$package"
+          adb shell dumpsys package "$package" | grep -E 'versionName|versionCode'
+          adb exec-out screencap -p > after.png
+          adb logcat -d -b crash > crash.log
+          if grep -q "Process: $package" crash.log; then cat crash.log; exit 1; fi
+          adb uninstall "$package"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test
+          path: |
+            home.png
+            after.png
+            screen.xml
+            crash.log
+          retention-days: 7
+
