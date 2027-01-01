@@ -1,0 +1,36 @@
+name: Test HStore on Windows x64
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: HStore release tag
+        type: string
+        required: true
+      sha256:
+        description: Expected SHA-256 of HStore-Setup.exe
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.actor == github.repository_owner
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the specified public release
+        env:
+          TAG: ${{ inputs.tag }}
+          HASH: ${{ inputs.sha256 }}
+        shell: pwsh
+        run: |
+          if ($env:TAG -notmatch '^hstore-[0-9.]+$' -or $env:HASH -notmatch '^[a-f0-9]{64}$') { throw 'Invalid release identifier' }
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/HStore-Setup.exe" -OutFile HStore-Setup.exe
+          if ((Get-FileHash HStore-Setup.exe -Algorithm SHA256).Hash -ne $env:HASH) { throw 'Hash mismatch' }
+      - name: Verify shortcuts, start HStore, sync the catalog, reinstall, uninstall
+        shell: pwsh
+        run: ./tests/windows-smoke.ps1 -Installer "$PWD\HStore-Setup.exe"
+
