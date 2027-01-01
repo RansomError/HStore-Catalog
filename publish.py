@@ -165,10 +165,80 @@ def release(r):
                 size=a["size"],
             )
         )
+        if "installer" in f:
+            mode = f["installer"]
+            check(
+                ext == "exe" and mode in ("online", "offline", "portable"), "installer"
+            )
+            out["files"][-1]["installer"] = mode
+        if "downloadSize" in f:
+            extra = f["downloadSize"]
+            check(
+                f.get("installer") == "online"
+                and type(extra) is int
+                and 0 < extra < 2**53,
+                "downloadSize",
+            )
+            out["files"][-1]["downloadSize"] = extra
+    if m["id"] == "handylab.hstore":
+        check(
+            all(
+                (f["name"], f["platform"])
+                in (("HStore.apk", "android"), ("HStore-Setup.exe", "windows"))
+                for f in out["files"]
+            ),
+            "Имена файлов HStore",
+        )
+        check(
+            len({f["platform"] for f in out["files"]}) == len(out["files"]),
+            "Одна сборка на платформу",
+        )
     return out
 
 
-def build(items):
+BLOCKED = re.compile(
+    r"https?:|www\.|t\.me/|@\w|[<>]|\b\d[\d +()-]{8,}\d\b|(?:^|[^а-яёa-z])(?:х[уy][йияеё]|пизд|бл[я]+[тд]|[её]б[ауыё]|сука|мудак|долбо[её]б|fuck|shit|spam)",
+    re.I,
+)
+
+
+def moderate(rows, ids):
+    """Only manually approved reviews. Never take names or account data into the feed."""
+    check(isinstance(rows, list), "reviews.json должен быть списком")
+    import unicodedata
+
+    kept = []
+    seen = set()
+    counts = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        pid, stars, body = (row.get(k) for k in ("product", "stars", "text"))
+        if (
+            not isinstance(pid, str)
+            or pid not in ids
+            or not isinstance(body, str)
+            or type(stars) is not int
+            or not 1 <= stars <= 5
+        ):
+            continue
+        body = " ".join(unicodedata.normalize("NFKC", body).split())
+        key = (pid, body.casefold())
+        if (
+            not 4 <= len(body) <= 500
+            or BLOCKED.search(body)
+            or key in seen
+            or counts.get(pid, 0) >= 100
+            or any(unicodedata.category(c) in ["Cf", "Cc"] for c in body)
+        ):
+            continue
+        kept.append(dict(product=pid, stars=stars, text=body))
+        counts[pid] = counts.get(pid, 0) + 1
+        seen.add(key)
+    return kept
+
+
+def build(items, reviews=()):
     seen = set()
     with concurrent.futures.ThreadPoolExecutor(4) as executor:
         releases = list(
@@ -183,7 +253,13 @@ def build(items):
     releases.sort(key=lambda r: (r["id"], r["build"]), reverse=True)
     data = (
         json.dumps(
-            dict(schema=1, releases=releases), ensure_ascii=False, separators=(",", ":")
+            dict(
+                schema=1,
+                releases=releases,
+                reviews=moderate(list(reviews), {r["id"] for r in releases}),
+            ),
+            ensure_ascii=False,
+            separators=(",", ":"),
         )
         + "\n"
     )
@@ -191,7 +267,47 @@ def build(items):
     return data
 
 
+def update_moderation(event, owner, snapshots):
+    # Approval is a snapshot, so editing the issue afterwards cannot bypass moderation.
+    if (
+        event.get("sender", {}).get("login", "").casefold() != owner.casefold()
+        or event.get("label", {}).get("name") != "hstore-approved"
+    ):
+        return
+    issue = event["issue"]
+    key = str(int(issue["number"]))
+    if event["action"] == "unlabeled":
+        snapshots.pop(key, None)
+    elif event["action"] == "labeled":
+        check(
+            issue["title"].strip() == "HStore Review",
+            "Используйте заголовок HStore Review",
+        )
+        row = json.loads(issue["body"])
+        check(
+            isinstance(row, dict)
+            and isinstance(row.get("product"), str)
+            and re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", row["product"]),
+            "product",
+        )
+        result = moderate([row], {row["product"]})
+        check(result, "Отзыв не прошёл фильтр")
+        snapshots[key] = result[0]
+
+
 if __name__ == "__main__":
-    data = build(list(pages("/releases")))
+    approved = Path("approved.json")
+    snapshots = json.loads(approved.read_text(encoding="utf-8"))
+    if os.getenv("GITHUB_EVENT_NAME") == "issues":
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+            update_moderation(json.load(event), REPO.split("/")[0], snapshots)
+        approved.write_text(
+            json.dumps(snapshots, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+    reviews = json.loads(Path("reviews.json").read_text(encoding="utf-8-sig"))
+    check(isinstance(reviews, list), "reviews.json должен быть списком")
+    data = build(
+        list(pages("/releases")), reviews + list(reversed(list(snapshots.values())))
+    )
     Path("catalog.json").write_text(data, encoding="utf-8")
     print("Проверено версий:", len(json.loads(data)["releases"]))

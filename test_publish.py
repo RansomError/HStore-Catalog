@@ -67,6 +67,94 @@ class Publishing(unittest.TestCase):
                 hashlib.sha256(self.payload["Iris.theme"]).hexdigest(),
             )
 
+    def test_installer(self):
+        meta = json.loads(self.payload["metadata.json"])
+        self.payload["Setup.exe"] = b"sample"
+        self.item["assets"].append(
+            dict(
+                name="Setup.exe",
+                size=6,
+                browser_download_url="Setup.exe",
+                state="uploaded",
+            )
+        )
+        file = dict(
+            name="Setup.exe",
+            sha256="auto",
+            platform="windows",
+            installer="online",
+            downloadSize=450000,
+            requirements="Windows",
+        )
+        meta["files"] = [file]
+        with patch.object(p, "fetch", self.content):
+            self.payload["metadata.json"] = json.dumps(meta).encode()
+            self.assertEqual(p.release(self.item)["files"][0]["downloadSize"], 450000)
+            for k, v in (
+                ("downloadSize", -1),
+                ("installer", "other"),
+                ("installer", "portable"),
+            ):
+                meta["files"] = [dict(file, **{k: v})]
+                self.payload["metadata.json"] = json.dumps(meta).encode()
+                with self.assertRaises(ValueError):
+                    p.release(self.item)
+            meta["id"] = "handylab.hstore"
+            meta["files"] = [file]
+            self.payload["metadata.json"] = json.dumps(meta).encode()
+            with self.assertRaises(ValueError):
+                p.release(self.item)
+
+    def test_reviews(self):
+        a = dict(product="handylab.iris", stars=1, text="На планшете не работает")
+        rows = [
+            dict(a, user="xyz"),
+            a,
+            dict(a, stars=7),
+            dict(a, stars=True),
+            dict(a, product="bad"),
+        ]
+        rows.extend(
+            dict(a, text=s)
+            for s in [
+                "spam sale",
+                "<script>test",
+                "https://example.com",
+                "какой мудак",
+                "телефон 1234567890",
+                "ab",
+                "X" * 501,
+            ]
+        )
+        with patch.object(p, "fetch", self.content):
+            self.assertEqual(json.loads(p.build([self.item], rows))["reviews"], [a])
+
+    def test_owner_approval(self):
+        rows = {}
+        a = {"product": "handylab.iris", "stars": 2, "text": "Не нравится цвет"}
+        e = {
+            "action": "labeled",
+            "sender": {"login": "visitor"},
+            "label": {"name": "hstore-approved"},
+            "issue": {
+                "number": 98,
+                "title": "HStore Review",
+                "body": json.dumps(dict(a, user="example")),
+            },
+        }
+        p.update_moderation(e, "owner", rows)
+        self.assertEqual(rows, {})
+        e["sender"]["login"] = "owner"
+        p.update_moderation(e, "owner", rows)
+        self.assertEqual(rows, {"98": a})
+        e["issue"]["body"] = "not valid"
+        with self.assertRaises(ValueError):
+            p.update_moderation(e, "owner", rows)
+        self.assertEqual(rows, {"98": a})
+        e["action"] = "unlabeled"
+        p.update_moderation(e, "owner", rows)
+        self.assertEqual(rows, {})
+
     def test_pagination(self):
         def pages(url, api):
             self.assertTrue(api)
