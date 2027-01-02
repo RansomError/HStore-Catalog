@@ -10,6 +10,12 @@ on:
         description: Expected SHA-256 of HStore.apk
         type: string
         required: true
+      previous:
+        description: Optional previous release tag for an upgrade test
+        type: string
+      previous_sha256:
+        description: Expected SHA-256 if a previous release was specified
+        type: string
 permissions:
   contents: read
 jobs:
@@ -22,8 +28,15 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
           HASH: ${{ inputs.sha256 }}
+          PREVIOUS: ${{ inputs.previous }}
+          OLD_HASH: ${{ inputs.previous_sha256 }}
         run: |
           set -eu
+          if [[ -n "$PREVIOUS" ]]; then
+            [[ "$PREVIOUS" =~ ^hstore-[0-9.]+$ && "$OLD_HASH" =~ ^[a-f0-9]{64}$ ]]
+            curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$PREVIOUS/HStore.apk" -o previous.apk
+            echo "$OLD_HASH  previous.apk" | sha256sum --check
+          fi
           [[ "$TAG" =~ ^hstore-[0-9.]+$ && "$HASH" =~ ^[a-f0-9]{64}$ ]]
           curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/HStore.apk" -o HStore.apk
           echo "$HASH  HStore.apk" | sha256sum --check
@@ -59,6 +72,14 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           package=com.handylab.hstore
+          if [ -f previous.apk ]; then
+            adb install -r previous.apk
+            adb shell am start -W -n "$package/.Main"
+            sleep 25
+            adb shell dumpsys package "$package" | grep -E 'versionName|versionCode'
+            adb exec-out screencap -p > before.png
+            adb shell am force-stop "$package"
+          fi
           adb install -r HStore.apk
           adb shell am start -W -n "$package/.Main"
           sleep 17
@@ -82,6 +103,7 @@ jobs:
         with:
           name: android-test
           path: |
+            before.png
             home.png
             after.png
             screen.xml
