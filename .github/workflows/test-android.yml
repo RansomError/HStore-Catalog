@@ -32,13 +32,30 @@ jobs:
         run: |
           set -eu
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           sudo chown "$(id -un)" /dev/kvm
           image='system-images;android-35;google_apis;x86_64'
           sdkmanager --install "emulator" "$image" > "$RUNNER_TEMP/sdk.log"
           echo no | avdmanager create avd -n store -k "$image" -d pixel_6 --force
+          # Both tools must use the exact same writable user directory.
+          if [ ! -s "$ANDROID_AVD_HOME/store.ini" ]; then
+            ini=$(find "$HOME" "$RUNNER_TEMP" -name store.ini -print -quit)
+            test -n "$ini" && cp "$ini" "$ANDROID_AVD_HOME/store.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/store.ini"
+          emulator -list-avds | grep -Fx store
+          adb start-server
           emulator -avd store -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-metrics > "$RUNNER_TEMP/avd.log" 2>&1 &
-          trap 'tail -20 "$RUNNER_TEMP/avd.log"; adb emu kill || true' EXIT
-          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          emu_pid=$!
+          trap 'tail -40 "$RUNNER_TEMP/avd.log"; adb emu kill || true' EXIT
+          deadline=$((SECONDS + 300))
+          until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+            kill -0 "$emu_pid"
+            test "$SECONDS" -lt "$deadline"
+            sleep 3
+          done
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           package=com.handylab.hstore
@@ -50,6 +67,7 @@ jobs:
           adb shell uiautomator dump /sdcard/screen.xml || true
           adb pull /sdcard/screen.xml . || true
           adb shell am force-stop "$package"
+          adb shell cmd uimode night yes
           adb install -r HStore.apk
           adb shell am start -W -n "$package/.Main"
           sleep 12
